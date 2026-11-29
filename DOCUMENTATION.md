@@ -1,6 +1,6 @@
 # Tech Hiring IRL App: Engineering Documentation
 
-Last updated Nov 18, 2026 (evening). Built by The Dev Difference (TDD) for the Tech Hiring IRL healthtech hiring event (Thu Nov 12, 2026, 5:30 to 7:30pm, Polsky Center, Chicago Booth; companies Nestera, Cofactor AI, CareLumi). It is now an events manager that can run further events: save a finished event, clear the console, import registrants and rehearse with fake data.
+Last updated Nov 29, 2026. Built by The Dev Difference (TDD) for the Tech Hiring IRL healthtech hiring event (Thu Nov 12, 2026, 5:30 to 7:30pm, Polsky Center, Chicago Booth; companies Nestera, Cofactor AI, CareLumi). It is now an events manager that can run further events: save a finished event, clear the console, import registrants and rehearse with fake data.
 
 No passwords, candidate data or keys other than the public anon key appear in this document or in the public repo.
 
@@ -21,14 +21,14 @@ Related: EVENT_PLAYBOOK.md (marketing, emails, assets, timeline), EVENT_LOG.md (
 | Candidates (attendees) | Attendee page on their phone | Sign in with their registered email, see their own group and station, keep private notes, take the exit survey |
 | Company reps at the event | Attendee page and the exit survey | See their group, rank the candidates they met in the exit survey |
 | Company hiring teams (for example Nestera, Cofactor AI, CareLumi) | Private company page link | After the event, see the attendees ranked by their own team, reorder, add comments and request next meetings. They never see assessment scores or integrity details |
-| Engineers | The repos, SQL files and this document | Deploy, maintain and extend the app (sections 1 to 10 below) |
+| Engineers | The repos, SQL files and this document | Deploy, maintain and extend the app (sections 1 to 11 below) |
 
 **Lifecycle of an event.** Set up companies and registrants, rehearse with the test event, check in and run rounds on the night, push the exit survey, review results and send company pages, watch link activity, then save the event, download a backup and start a new event.
 
 ## 1. Architecture at a glance
 
 - One vanilla JavaScript app (no framework, no bundler) and a Supabase backend (Postgres plus PostgREST). The browser talks to Supabase with plain `fetch`. There is no server of our own.
-- Single source `src/app.js` (plus `app.css`, `engine.js`, `supa.js`) is built by `src/build.py` into separate pages. Team-only code sits between `/*TEAM-START*/` and `/*TEAM-END*/` markers and is stripped from the public build.
+- Single source `src/app.js` (plus `app.css`, `engine.js`, `evalkit.js`, `supa.js`) is built by `src/build.py` into separate pages. Team-only code sits between `/*TEAM-START*/` and `/*TEAM-END*/` markers and is stripped from the public build.
 - The console is a password-gated view inside the same app. The password is checked inside the database: a SHA-256 fingerprint is stored in `event_secrets`, and every private read and write goes through a security-definer function that checks it.
 - Data is a key-value store: table `public.event_docs(path text primary key, data jsonb, updated_at timestamptz)`. A path such as `people/<id>` is a document and the app treats `people/` as a collection.
 - `supa.js` implements a small Firestore-like layer (`doc`, `collection`, `onSnapshot`, `set`, `update`, `delete`) on top of PostgREST. It polls every 2.5 seconds (12 seconds when the tab is hidden), merges public rows with `team_read` rows, and notifies subscribers only when something changed. Writes update the local cache first, then call an RPC.
@@ -94,12 +94,16 @@ All are `security definer`, `search_path = public`. Team functions check the pas
 | `ed(ev)`, `link_get`, `link_slr`, `link_slrpath`, `link_logpath`, `adopt_archive_links(slug)` | Internal | Helpers from `add-persistent-links.sql`: `ed` returns the rows of the live event or a saved event, `link_get` checks a token (unknown, closed, expired), `adopt_archive_links` points links at the saved event and sets their close date. Not callable by the public. |
 | `archive_event(pass, slug, label, event_date)` | Console | Snapshots every row except `archive/*` into `archive/<slug>`, returns counts |
 | `list_archives(pass)`, `read_archive(pass, slug)` | Console | List saved events (no data), read one in full |
+| `eval_add(pass, run)`, `eval_list(pass)` | Console | Append one evaluation run (a JSON record) to `eval_runs`; read all runs oldest first. Rows cannot be updated, deleted or truncated (triggers raise an error). |
+| `eval_dataset_add(pass, d)`, `eval_datasets(pass)` | Console | Append and read the dataset version history (`eval_datasets`, also append only). |
+| `eval_get_settings(pass)`, `eval_set_setting(pass, k, v)` | Console | Benchmark events, schedule days and the current dataset id (`eval_settings`). The `sheet_key` cannot be changed here. |
+| `eval_sheet_rows(sync_key)` | Google Sheet | Anon-callable but needs the random sync key (stored in `eval_settings`). Returns scores and run metadata only, no names, notes or private text. |
 | `reset_event(pass, slug)` | Console | Refuses unless `archive/<slug>` exists. First calls `adopt_archive_links` and copies post-save company edits and visits to `aslr-`/`alog-` rows. Then deletes `people/`, `rounds/`, `state/` (except `state/survey`), `survey/`, `notes/`, `log/` and `private/` (except `private/config`, `private/links`, `aslr-` and `alog-` rows). Keeps `archive/*` and `event_secrets` |
 
 ## 5. Setup, SQL order and deploy
 
 1. Run `supabase-setup.sql` once (table, RLS policy, password fingerprint, base functions).
-2. Run the add-on files in this order: `add-notes` → `add-email-login` → `add-activity-log` → `add-company-shortlists` → `add-link-tracking` → `add-shortlist-ranking` → `add-absent-section` → `add-next-meeting` → `add-rank-labels` → `add-meeting-times` → `add-event-archive` → `add-survey-controls` → `add-persistent-links` → `add-company-comments`. Each `create or replace` supersedes earlier versions of the same function (for example `company_shortlist`, `submit_survey`, `reset_event`; `add-persistent-links` replaces the company page functions and `reset_event` again, and on its first run re-opens the links of events you already saved and cleared). All are safe to run again.
+2. Run the add-on files in this order: `add-notes` → `add-email-login` → `add-activity-log` → `add-company-shortlists` → `add-link-tracking` → `add-shortlist-ranking` → `add-absent-section` → `add-next-meeting` → `add-rank-labels` → `add-meeting-times` → `add-event-archive` → `add-survey-controls` → `add-persistent-links` → `add-company-comments` → `add-evaluation`. Each `create or replace` supersedes earlier versions of the same function (for example `company_shortlist`, `submit_survey`, `reset_event`; `add-persistent-links` replaces the company page functions and `reset_event` again, and on its first run re-opens the links of events you already saved and cleared). All are safe to run again.
 3. Data loaders (`load-approved-candidates`, `load-company-reps`, `add-people-nov12`, `add-assessment-writeups`, `update-three-profiles`) contain PII. Private repo only.
 4. Build: `python3 src/build.py supabase <SUPABASE_URL> <ANON_KEY> out`. Output: `index.html`, `survey.html`, `console.html`, `shortlist.html`.
 5. Publish: public repo (GitHub Pages deploys in about a minute, browser cache up to 10 minutes), private repo, and republish the console artifact after any HTML change.
@@ -117,8 +121,9 @@ The console opens with the password and has a left sidebar. The header shows "Th
 6. **Link activity.** "Which event?" picker (live now or any saved event, filtered by year, month or day; saved events render read-only). Company page links table (company, event it shows, close date, status, Close or Reopen per link) with Close all company links (two taps) and Reopen all (30 days). Collapsible sections with dates and times: company rankings and notes (original vs saved order, moves, meeting requests), meeting request history, company link visits, attendee sign-ins, failed sign-ins and devices.
 7. **Events and test data.** Name and date; Save to the database; download everything as JSON and six CSVs (people and profiles, groups by round, surveys, notes, link tracking and sign-ins, company rankings and meetings); saved events list with read-only people and companies tables; Start a new event (pick the saved event, enter the next name and date, type `START NEW EVENT`); Load test event and Remove all test data.
 8. **Screens.** Room screen, Exit survey table, Attendee page. Exit survey table and Attendee page log the console out. The Room screen has a faded "Back to console" button.
-9. **Tutorial.** Collapsible walkthrough for the team, kept in sync with the features in this document.
-10. **Log out**, then a link to thedevdifference.com.
+9. **Evaluation.** Scores the system the same way every time and stores every run. Header (run id, trigger, experiment, date, system version, dataset, compared-to run), a red hard-failure banner, a Real events / Fake scenarios switch (never combined), and tabs Overview (card per metric), Per-Question (every scenario, pass or fail, reason, failures-only filter), Iteration History (SVG line chart, Time Range menu, run list newest first with CURRENT, tap a run to open it) and AI Analysis (rule-written text from the numbers only). Settings fold-out: benchmark events (saved events ticked as real data), schedule days, where records are stored, exports (JSON plus four CSVs) and the Apps Script for the Google Sheet copy. See section 10.
+10. **Tutorial.** Collapsible walkthrough for the team, kept in sync with the features in this document.
+11. **Log out**, then a link to thedevdifference.com.
 
 Sessions: the console logs itself out after 5 minutes with no click, key, touch or scroll (checked every 10 seconds and when a sleeping laptop wakes). Browser Back returns to the console, which asks for the password if logged out.
 
@@ -148,8 +153,29 @@ Load test event creates tagged (`sample: true`) reps, "(test)" candidates, two r
 - UI tests use Playwright with Chrome (`--no-sandbox --disable-web-security`). They cover the console flows (roster, import, groups, surveys, events, link activity, idle log out), the company page, and survey closing at the database.
 - When adding an RPC, add it to the mock server's route list or the UI will see "not found".
 
-## 10. Known caveats and open items
+## 10. Evaluation framework (Team Console, Evaluation tab)
 
+Code: `src/evalkit.js` (pure functions, no network; metrics, frozen scenarios, scoring, rules, regression flags, analysis text) and the Evaluation block in `src/app.js` (page, runner, schedule, export). SQL: `add-evaluation.sql`.
+
+**Metrics** (all 0 to 1, higher is better, configured once in `EvalKit.METRICS` with name, what it measures and whether it is a must-be-1.0 metric): `dd_quadrant_agreement` (median split of assessment score vs whether any company wanted the person), `dd_rank_correlation` (Spearman with average ranks for ties, rescaled `(rho+1)/2`), `dd_top_pick_hit_rate` (top quarter by score that a company wanted), `dd_missed_strengths_rate` (stored as 1 minus the share of the companies' most wanted candidates the assessment placed in its bottom half), `dd_grouping_rules_pass` (hard, must be 1.0) and `dd_privacy_pass` (hard, must be 1.0). `dd_followup_accuracy` was dropped. Company interest comes from the reps' exit-survey picks (a pick at rank i of n is worth n-i+1).
+
+**Frozen benchmark.** Two kinds that are never combined: Real (saved events ticked as benchmarks, read from the `archive/<slug>` copy) and Fake (eight grouping scenarios G1 to G8, four scoring scenarios S1 to S4 with frozen expected answers, and a planted-notes privacy scenario P1). The dataset version (`v1`, `v2`, ...) is raised automatically when the benchmark events change (content fingerprint), one is added or removed, or `EvalKit.CONFIG.scenariosVersion` changes (raise it by hand whenever you edit a scenario). Each change is appended to `eval_datasets` with a plain note. Every scenario runs 3 times (`runsEach`); the record keeps the average and the worst. The scoring metrics are deterministic, so their 3 repeats are identical; the grouping and privacy scenarios use 3 different seeds.
+
+**What each hard metric checks.** Grouping: nobody in two groups, nobody dropped without being listed as unplaced with a warning, never-group (blocked company) pairs respected, group size within ceil(people/groups)+1, and no repeated pairings where avoidable (G8 only). Real events rebuild round 1 from the saved roster. Privacy: planted private text (notes, assessment write-ups, integrity detail, email, phone, survey comments, other companies' comments) must not appear in the public rows, any candidate's own view, or (for real data) any open company page. A candidate's own notes are allowed in their own view only.
+
+**Record shape** (one row in `eval_runs.data`): `runId, at, trigger (manual|scheduled), experiment, system {id, model, instructions, kit}, dataset {version, id, scenariosVersion, benchmarks}, comparedTo (previous run on the same dataset), hardFail, kinds {real|synthetic: {available, metrics{name:{avg,worst,repeats}}, status{name:{delta, avgRecent, status, note}}}}, scenarios [{id, kind, title, metric, pass, score, worst, reason}]`. The system version is a hash of `engine.js`'s functions (the matching rules); the model is recorded as "none (rules engine, no AI model)". If an AI model is added later, add its model and instructions version to `EvalKit.systemVersion`.
+
+**Regression rules** (`EvalKit.classify`, threshold 0.05, window 4, minimum 4 runs): a score is a regression if it is more than 0.05 below the previous run or below the average of the previous 4 runs on the same dataset; an improvement if it rose more than 0.05; smaller moves are not flagged; fewer than 4 runs shows "not enough runs yet". Grouping and privacy below 1.0 in any repeat is a hard failure, shown in red at the top.
+
+**Storage.** `eval_runs` (append only, one row per run, blocked update/delete/truncate triggers, RLS on with no policies so only the security-definer RPCs touch it), `eval_datasets` (append only), `eval_settings` (benchmarks, schedule, dataset id, sheet key). Second copy: a separate Google Sheet with a Data tab and a Chart tab, refreshed by an Apps Script that calls `eval_sheet_rows` with the sync key.
+
+**Schedule.** While the console is open and unlocked, `evlAuto` checks every 10 seconds (once per page load) and starts a run with trigger `scheduled` if the last run is older than the schedule days (default 7) or its system version differs from the current one. It never auto-runs before the first manual run. It cannot run while the console is closed or locked, because the password is never stored and the database is only reachable with it.
+
+**Known limits.** Real kind scores come from the benchmark archives, so they only change when the benchmark set changes; improvements to matching show up in the grouping and fake-scenario results. The pass line (0.5) in Per-Question for real scoring rows is display only. AI Analysis is rule text, not a model.
+
+## 11. Known caveats and open items
+
+- Run `add-evaluation.sql` (after the others) to turn on the Evaluation tab. Until then the page says the records are not set up.
 - Run `add-company-comments.sql` after `add-persistent-links.sql`, or comments written on the new company page will not be saved and existing comments will not show.
 - Run `add-persistent-links.sql` (after the two files below) so company links survive a new event. Until it runs, links from a cleared event stay closed.
 - Run `add-event-archive.sql` and `add-survey-controls.sql` before using the Events and Exit survey features fully. Without them, saving fails and late survey answers are blocked only on the page, not in the database.
