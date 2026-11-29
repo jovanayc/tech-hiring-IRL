@@ -117,6 +117,17 @@ details.tut[open]>summary::before{transform:rotate(90deg)}
 details.tut>summary:hover{text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:6px;text-decoration-thickness:2px}
 .tutbody{padding:0 0 18px 26px;color:var(--text);font-size:14.5px;line-height:1.6}
 .tutbody ul,.tutbody ol{margin:6px 0;padding-left:20px} .tutbody li{margin:6px 0} .tutbody p{margin:8px 0;color:var(--muted)}
+/* Evaluation page */
+.evg{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.evc{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--raised);display:flex;flex-direction:column;gap:4px}
+.evc.bad{border-color:var(--bad)} .evc.ok{border-color:var(--ok)}
+.evn{font-family:var(--display);font-size:30px;font-weight:800;line-height:1.1}
+.evdot{width:12px;height:12px;border-radius:50%;background:#6b655b;display:inline-block} .evdot.ok{background:var(--ok)} .evdot.bad{background:var(--bad)}
+.evok{color:var(--ok)} .evbad{color:var(--bad)}
+.evalert{background:rgba(239,91,91,.14);border:1px solid var(--bad);color:var(--text);border-radius:10px;padding:10px 12px}
+.evmeta{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px} .evmeta div{display:flex;flex-direction:column;word-break:break-word}
+.evsw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+tr.evsel{background:rgba(255,106,26,.08)}
 </style>
 </head>
 <body>
@@ -180,6 +191,7 @@ function makeSupaDb(cfg) {
     lock: () => { pass = null; },
     dump: () => Object.fromEntries([...cache.entries()].map(e => [e[0], JSON.parse(JSON.stringify(e[1]))])),
     teamRpc: async (fn, body) => { if (!pass) throw new Error('Open the team console with the password first.'); return rpc(fn, { pass, ...body }); },
+    isPrivate, publicRows: () => call('/event_docs?select=path,data'), anonRpc: (fn, body) => rpc(fn, body),
     checkEmail: (person, email) => rpc('check_email', { person, email }),
     logEvent: payload => rpc('log_event', { payload }) };
 }
